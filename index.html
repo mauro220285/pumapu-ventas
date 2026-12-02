@@ -64,7 +64,9 @@ nav button[aria-current="page"]{color:var(--yellow)}
 .item .l{min-width:0}.item .l b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .item .r{text-align:right;flex:none}
 .badge{display:inline-block;font-size:11px;font-weight:800;border-radius:999px;padding:3px 9px;margin-top:4px}
-.b-pend{background:#FFF1CC;color:#7A5200}.b-ent{background:#DDF3E5;color:#145F35}.b-anu{background:#F9DEDE;color:#8E1F1F}
+.b-pend{background:#FFF1CC;color:#7A5200}.b-ent{background:#DDF3E5;color:#145F35}.b-anu{background:#F9DEDE;color:#8E1F1F}.b-sis{background:#D6F1FB;color:#0B5C7A}
+.item.anu{filter:grayscale(1);opacity:.5;background:#F4F4F4}.item.anu .l>b,.item.anu .r b{text-decoration:line-through}
+.btn.sis{background:#0E7FA6}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:12px}
 .kpi{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px}
 .kpi span{font-size:12px;color:var(--muted);font-weight:600}.kpi b{display:block;font-size:22px;margin-top:2px}
@@ -162,6 +164,8 @@ details summary{cursor:pointer;font-weight:600;color:var(--navy);min-height:36px
       <option value="entregado">Entregados</option>
       <option value="anulado">Anulados</option>
       <option value="cc_debe">Cuenta corriente impaga</option>
+      <option value="sis">Pasados a sistema</option>
+      <option value="nosis">Sin pasar a sistema</option>
     </select>
     <input id="rBus" class="grow" placeholder="Buscar cliente o N°" aria-label="Buscar remito">
   </div>
@@ -441,19 +445,21 @@ async function saveRemito(){
 
 /* ---------- REMITOS ---------- */
 function filtRemitos(per,est,q){const[a,b]=range(per,UI.rD1,UI.rD2);q=(q||'').trim().toLowerCase();
-  return S.remitos.filter(r=>r.ts>=a&&r.ts<b&&(!est||(est==='cc_debe'?(r.condicion==='cuenta_corriente'&&r.estado!=='anulado'&&ccOf(r)&&ccOf(r).debe>0):r.estado===est))&&(!q||String(r.cliente&&r.cliente.nombre).toLowerCase().includes(q)||String(r.vendedor||'').toLowerCase().includes(q)||String(r.numero).includes(q.replace(/^0+/,''))))}
+  return S.remitos.filter(r=>r.ts>=a&&r.ts<b&&(!est||(est==='cc_debe'?(r.condicion==='cuenta_corriente'&&r.estado!=='anulado'&&ccOf(r)&&ccOf(r).debe>0):est==='sis'?(!!r.sistema&&r.estado!=='anulado'):est==='nosis'?(!r.sistema&&r.estado!=='anulado'):r.estado===est))&&(!q||String(r.cliente&&r.cliente.nombre).toLowerCase().includes(q)||String(r.vendedor||'').toLowerCase().includes(q)||String(r.numero).includes(q.replace(/^0+/,''))))}
 function badge(e){return '<span class="badge '+(e==='entregado'?'b-ent':e==='anulado'?'b-anu':'b-pend')+'">'+EST[e]+'</span>'}
 function renderRemitos(){const L=filtRemitos(UI.rPer,$('#rEst').value,$('#rBus').value);const box=$('#rList');
   if(!L.length){box.innerHTML='<div class="empty">No hay remitos en este período.</div>';return}
   const tot=L.filter(r=>r.estado!=='anulado').reduce((a,r)=>a+(+r.total||0),0);
-  box.innerHTML='<div class="muted" style="margin:0 4px 8px">'+L.length+' remitos · '+money(tot)+' (sin anulados)</div>'+L.map(r=>'<button class="item" data-act="open-r" data-id="'+esc(r.id)+'"><span class="l"><b>N° '+pad(r.numero)+' · '+esc(r.cliente&&r.cliente.nombre)+'</b><span class="muted">'+(r.vendedor?'Vendedor: '+esc(r.vendedor)+' · ':'')+fdt(r.ts)+' · '+condTxt(r)+' · '+TIPO[r.cliente&&r.cliente.tipo]+(r.creadoPor?' · '+esc(short(r.creadoPor)):'')+'</span><br>'+badge(r.estado)+ccBadge(r)+'</span><span class="r"><b>'+money(r.total)+'</b></span></button>').join('')}
+  box.innerHTML='<div class="muted" style="margin:0 4px 8px">'+L.length+' remitos · '+money(tot)+' (sin anulados)</div>'+L.map(r=>'<button class="item'+(r.estado==='anulado'?' anu':'')+'" data-act="open-r" data-id="'+esc(r.id)+'"><span class="l"><b>N° '+pad(r.numero)+' · '+esc(r.cliente&&r.cliente.nombre)+'</b><span class="muted">'+(r.vendedor?'Vendedor: '+esc(r.vendedor)+' · ':'')+fdt(r.ts)+' · '+condTxt(r)+' · '+TIPO[r.cliente&&r.cliente.tipo]+(r.creadoPor?' · '+esc(short(r.creadoPor)):'')+'</span><br>'+badge(r.estado)+ccBadge(r)+sisBadge(r)+'</span><span class="r"><b>'+money(r.total)+'</b></span></button>').join('')}
 
 function openModal(html){$('#modalBox').innerHTML=html;$('#modal').classList.add('on')}
 function closeModal(){$('#modal').classList.remove('on');$('#modalBox').innerHTML=''}
 
 let curR=null;
+function sisBadge(r){return r.sistema&&r.estado!=='anulado'?' <span class="badge b-sis">Pasado a sistema</span>':''}
 function audit(r){const a=(r.vendedor?['Vendedor: <b>'+esc(r.vendedor)+'</b>']:[]).concat(['Cargado'+(r.creadoPor?' por <b>'+esc(short(r.creadoPor))+'</b>':'')+' el '+fdt(r.ts)]);
   if(r.estado==='entregado'&&r.entregadoTs)a.push('Entregado'+(r.entregadoPor?' por <b>'+esc(short(r.entregadoPor))+'</b>':'')+' el '+fdt(r.entregadoTs));
+  if(r.sistema&&r.sistemaTs)a.push('Pasado a sistema'+(r.sistemaPor?' por <b>'+esc(short(r.sistemaPor))+'</b>':'')+' el '+fdt(r.sistemaTs));
   if(r.estado==='anulado'&&r.anuladoTs)a.push('Anulado'+(r.anuladoPor?' por <b>'+esc(short(r.anuladoPor))+'</b>':'')+' el '+fdt(r.anuladoTs));
   const c=r.condicion==='cuenta_corriente'&&r.estado!=='anulado'?ccOf(r):null;
   if(c)a.push(c.debe?('Cuenta corriente: <b style="color:var(--red)">debe '+money(c.debe)+'</b>'+(c.pagado?' (pagó '+money(c.pagado)+')':'')):('Cuenta corriente: <b style="color:var(--green)">pagada</b>'+(c.canceladoTs?' el '+fdate(c.canceladoTs):'')));
@@ -461,12 +467,14 @@ function audit(r){const a=(r.vendedor?['Vendedor: <b>'+esc(r.vendedor)+'</b>']:[
 function openRemito(r){curR=r;const cv=drawRemito(r);const url=cv.toDataURL('image/png');
   const dl='<button class="btn ok" data-act="share">Compartir (WhatsApp)</button><button class="btn" data-act="dl-png">Descargar imagen</button><button class="btn sec" data-act="dl-pdf">PDF para imprimir</button>';
   const cc=r.condicion==='cuenta_corriente'&&r.estado!=='anulado'?ccOf(r):null;
-  const acts=(cc&&cc.debe?'<button class="btn ok" data-act="cobro-r" data-id="'+esc(r.cliente.id)+'" data-m="'+cc.debe+'">Registrar cobro</button>':'')+(r.estado==='anulado'?'':(r.estado==='pendiente'?'<button class="btn ok" data-act="r-ent">Marcar entregado</button>':'<button class="btn sec" data-act="r-pend">Volver a "para entregar"</button>')+'<button class="btn warn" data-act="r-anu">Anular</button>');
-  openModal('<div class="row" style="justify-content:space-between"><h3 style="margin:0">Remito N° '+pad(r.numero)+' '+badge(r.estado)+ccBadge(r)+'</h3><button class="btn sec small" data-act="close">Cerrar</button></div>'+
+  const acts=(cc&&cc.debe?'<button class="btn ok" data-act="cobro-r" data-id="'+esc(r.cliente.id)+'" data-m="'+cc.debe+'">Registrar cobro</button>':'')+(r.estado==='anulado'?'':(r.estado==='pendiente'?'<button class="btn ok" data-act="r-ent">Marcar entregado</button>':'<button class="btn sec" data-act="r-pend">Volver a "para entregar"</button>')+(r.sistema?'<button class="btn sec" data-act="r-sis-no">Quitar "pasado a sistema"</button>':'<button class="btn sis" data-act="r-sis">Pasado a sistema</button>')+'<button class="btn warn" data-act="r-anu">Anular</button>');
+  openModal('<div class="row" style="justify-content:space-between"><h3 style="margin:0">Remito N° '+pad(r.numero)+' '+badge(r.estado)+ccBadge(r)+sisBadge(r)+'</h3><button class="btn sec small" data-act="close">Cerrar</button></div>'+
     '<div class="muted" style="margin-top:6px">'+audit(r)+'</div><img class="remito" alt="Remito N° '+pad(r.numero)+'" src="'+url+'">'+
     (downloads?'':'<div class="note">Para guardar o compartir el remito, mantené apretada la imagen.</div>')+
     '<div class="row" style="margin-top:10px">'+dl+'</div><div class="row" style="margin-top:10px" id="rActs">'+acts+'</div>')}
 
+async function setSistema(v){if(!curR)return;
+  try{await db.doc('remitos/'+curR.id).update({sistema:v,sistemaTs:v?Date.now():null,sistemaPor:v?who():null});toast(v?'Marcado como pasado a sistema':'Se quitó "pasado a sistema"');closeModal()}catch(e){toast(errMsg(e),4000)}}
 async function setEstado(estado){if(!curR)return;const r=S.remitos.find(x=>x.id===curR.id)||curR;
   try{await db.doc('remitos/'+r.id).update({estado,entregadoTs:estado==='entregado'?Date.now():null,entregadoPor:estado==='entregado'?who():null,anuladoTs:estado==='anulado'?Date.now():null,anuladoPor:estado==='anulado'?who():null});
     toast(estado==='anulado'?'Remito anulado: el stock se repuso':'Estado actualizado');closeModal()}catch(e){toast(errMsg(e),4000)}}
@@ -659,8 +667,8 @@ async function cobroSave(cid){const s=saldos().find(x=>x.id===cid);const m=numIn
   try{await db.collection('pagos').doc().set({cid,nombre:s?s.nombre:'',monto:m,medio,ts:Date.now(),usuario:who()});closeModal();toast('Cobro registrado')}catch(e){toast(errMsg(e),4000)}}
 async function csv(){const[a,b]=range(UI.qPer,UI.qD1,UI.qD2);const R=S.remitos.filter(r=>r.ts>=a&&r.ts<b).slice().reverse();
   const q=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';const nf=v=>String(Math.round((+v||0)*100)/100).replace('.',',');
-  const lines=[['Remito','Fecha','Cliente','Tipo','Condición','Estado','Usuario','Vendedor','Artículo','Marca','Cantidad','Precio unit.','Subtotal'].map(q).join(';')];
-  R.forEach(r=>(r.items||[]).forEach(it=>lines.push([pad(r.numero),fdt(r.ts),r.cliente.nombre,TIPO[r.cliente.tipo],COND[r.condicion],EST[r.estado],short(r.creadoPor),r.vendedor||'',it.nombre,it.marca,nf(it.cant),nf(it.precio),nf(it.subtotal)].map((v,i)=>i>=10?v:q(v)).join(';'))));
+  const lines=[['Remito','Fecha','Cliente','Tipo','Condición','Estado','Sistema','Usuario','Vendedor','Artículo','Marca','Cantidad','Precio unit.','Subtotal'].map(q).join(';')];
+  R.forEach(r=>(r.items||[]).forEach(it=>lines.push([pad(r.numero),fdt(r.ts),r.cliente.nombre,TIPO[r.cliente.tipo],COND[r.condicion],EST[r.estado],r.sistema?'Pasado':'',short(r.creadoPor),r.vendedor||'',it.nombre,it.marca,nf(it.cant),nf(it.precio),nf(it.subtotal)].map((v,i)=>i>=11?v:q(v)).join(';'))));
   saveFile(BIZ[BZ].csv,new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv'}))}
 
 /* ---------- AJUSTES ---------- */
@@ -694,6 +702,8 @@ document.addEventListener('click',e=>{
   else if(act==='r-pend')setEstado('pendiente');
   else if(act==='r-anu'){$('#rActs').innerHTML='<div class="note" style="width:100%">¿Anular el remito N° '+pad(curR.numero)+'? Los artículos vuelven al stock.</div><button class="btn warn" data-act="r-anu-ok">Sí, anular</button><button class="btn sec" data-act="close">No</button>'}
   else if(act==='r-anu-ok')setEstado('anulado');
+  else if(act==='r-sis')setSistema(true);
+  else if(act==='r-sis-no')setSistema(false);
   else if(act==='art-new')artForm(null);
   else if(act==='imp'){$('#impFile').click()}
   else if(act==='imp-ok')impRun();
