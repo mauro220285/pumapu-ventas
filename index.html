@@ -64,7 +64,7 @@ nav button[aria-current="page"]{color:var(--yellow)}
 .item .l{min-width:0}.item .l b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .item .r{text-align:right;flex:none}
 .badge{display:inline-block;font-size:11px;font-weight:800;border-radius:999px;padding:3px 9px;margin-top:4px}
-.b-pend{background:#FFF1CC;color:#7A5200}.b-ent{background:#DDF3E5;color:#145F35}.b-anu{background:#F9DEDE;color:#8E1F1F}.b-sis{background:#D6F1FB;color:#0B5C7A}
+.b-pend{background:#FFF1CC;color:#7A5200}.b-ent{background:#DDF3E5;color:#145F35}.b-anu{background:#F9DEDE;color:#8E1F1F}.b-sis{background:#D6F1FB;color:#0B5C7A}.b-dev{background:#EBDDF7;color:#5A2A82}
 .item.anu{filter:grayscale(1);opacity:.5;background:#F4F4F4}.item.anu .l>b,.item.anu .r b{text-decoration:line-through}
 .btn.sis{background:#0E7FA6}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:12px}
@@ -166,6 +166,7 @@ details summary{cursor:pointer;font-weight:600;color:var(--navy);min-height:36px
       <option value="cc_debe">Cuenta corriente impaga</option>
       <option value="sis">Pasados a sistema</option>
       <option value="nosis">Sin pasar a sistema</option>
+      <option value="dev">Devoluciones</option>
     </select>
     <input id="rBus" class="grow" placeholder="Buscar cliente o N°" aria-label="Buscar remito">
   </div>
@@ -272,7 +273,7 @@ const short=e=>String(e||'').split('@')[0];
 const DEF_NEG={nombre:'PU-MAPU Distribuciones',direccion:'Av. América 466',telefono:'2392-564505'};
 
 let db=null;const downloads=true;
-const S={articulos:{},remitos:[],ingresos:[],pagos:[],clientes:{},config:null,configLoaded:false,stock:{}};
+const S={glob:{dist:{r:[],p:[],d:[]},gas:{r:[],p:[],d:[]},vend:{r:[],p:[],d:[]}},articulos:{},remitos:[],ingresos:[],pagos:[],clientes:{},config:null,configLoaded:false,stock:{}};
 const V={tipo:'publico',cond:'efectivo',lineas:[]};
 const UI={tab:'vender',rPer:'hoy',qPer:'hoy',sMarca:''};
 let unlocked=false;
@@ -285,7 +286,7 @@ const BIZ={dist:{pfx:'',label:'DISTRIBUCIONES',nombre:'PU-MAPU Distribuciones',c
   vend:{pfx:'vend_',label:'VENDEDORES',nombre:'PU-MAPU Distribuciones',color:'#1E6B4A',nota:'#0B3B66',csv:'ventas-pumapu-vendedores.csv'}};
 let BZ=BIZ[lsGet('pumapu_biz')]?lsGet('pumapu_biz'):'dist';let PFX=BIZ[BZ].pfx;
 /* Vendedores: sus ventas y cobros van aparte; artículos, stock, datos del negocio y numeración son los de Distribuciones */
-const px=p=>{const seg=p.split('/')[0];if(seg==='clientes')return p;if(BZ==='vend'&&seg!=='remitos'&&seg!=='pagos')return p;return PFX+p};
+const px=p=>{const seg=p.split('/')[0];if(seg==='clientes')return p;if(BZ==='vend'&&seg!=='remitos'&&seg!=='pagos'&&seg!=='devoluciones')return p;return PFX+p};
 const otrosRemitos=()=>BZ==='dist'?'vend_remitos':BZ==='vend'?'remitos':null;
 function neg(){return Object.assign({},DEF_NEG,{nombre:BIZ[BZ].nombre},(S.config&&S.config.negocio)||{})}
 function applyBizUI(){document.documentElement.style.setProperty('--hdr',BIZ[BZ].color);$('#bizName').textContent=BIZ[BZ].label;
@@ -313,6 +314,7 @@ function range(p,d1,d2){const n=new Date();const s=new Date(n.getFullYear(),n.ge
 /* ---------- stock ---------- */
 function calcStock(){const m={};
   for(const i of S.ingresos){m[i.aid]=(m[i.aid]||0)+(+i.cant||0)}
+  for(const bz of (BZ==='gas'?['gas']:['dist','vend']))for(const d of S.glob[bz].d){if(d.estado==='anulada'||!d.aStock)continue;for(const it of (d.items||[]))m[it.aid]=(m[it.aid]||0)+(+it.cant||0)}
   for(const r of S.remitos.concat(S.remitosOtros||[])){if(r.estado==='anulado')continue;for(const it of (r.items||[])){m[it.aid]=(m[it.aid]||0)-(+it.cant||0)}}
   S.stock=m}
 const stockOf=aid=>S.stock[aid]||0;
@@ -346,6 +348,11 @@ let unsubs=[];
 const failSub=e=>{$('#sync').textContent=(e&&e.code==='permission-denied')?'Sin permiso':'Sin conexión'};
 function startSubs(){if(subsOn)return;subsOn=true;
   db.collection('clientes').onSnapshot(s=>{const m={};s.docs.forEach(d=>m[d.id]=Object.assign({id:d.id},d.data()));S.clientes=m;renderClientes()},failSub);
+  /* notas y cobros de las tres solapas, para la deuda total de cada cliente y para actualizar precios */
+  for(const bz of Object.keys(BIZ)){const pf=BIZ[bz].pfx;
+    FB.onSnapshot(FB.collection(FB.fs,pf+'remitos'),s=>{S.glob[bz].r=s.docs.map(d=>Object.assign({id:d.id},d.data()));if(UI.tab==='resumen')renderResumen()},failSub);
+    FB.onSnapshot(FB.collection(FB.fs,pf+'pagos'),s=>{S.glob[bz].p=s.docs.map(d=>Object.assign({id:d.id},d.data()));if(UI.tab==='resumen')renderResumen()},failSub);
+    FB.onSnapshot(FB.collection(FB.fs,pf+'devoluciones'),s=>{S.glob[bz].d=s.docs.map(d=>Object.assign({id:d.id},d.data()));calcStock();renderAll()},failSub)}
   subBiz()}
 function subBiz(){unsubs.forEach(u=>{try{u()}catch(e){}});unsubs=[];const my=BZ;
   const timer=setTimeout(()=>{if(my===BZ)$('#sync').textContent='Sin conexión'},10000);
@@ -379,9 +386,13 @@ function setTab(t){UI.tab=t;$$('main section').forEach(s=>s.classList.toggle('on
 function segSet(el,v){$$('#'+el+' button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v?'true':'false'))}
 
 /* estado de pago de cada nota en cuenta corriente: los cobros del cliente se aplican a sus notas, de la más vieja a la más nueva */
-function ccEstado(){const m={},byCli={},pg={};
-  S.remitos.filter(r=>r.estado!=='anulado'&&r.condicion==='cuenta_corriente').slice().sort((a,b)=>(a.ts||0)-(b.ts||0)).forEach(r=>{const c=r.cliente&&r.cliente.id;(byCli[c]=byCli[c]||[]).push(r)});
-  S.pagos.slice().sort((a,b)=>(a.ts||0)-(b.ts||0)).forEach(p=>{(pg[p.cid]=pg[p.cid]||[]).push(p)});
+/* la parte de una devolución que se descontó de una deuda funciona como un pago */
+const devP=L=>(L||[]).filter(d=>d.estado!=='anulada'&&(+d.aCuenta||0)>0).map(d=>({cid:d.cliente.id,nombre:d.cliente.nombre,monto:+d.aCuenta,ts:d.ts,dev:true}));
+const pagosCon=bz=>S.glob[bz].p.concat(devP(S.glob[bz].d));
+function ccEstado(){return ccCalc(S.remitos,S.pagos.concat(devP(S.glob[BZ].d)))}
+function ccCalc(REM,PAG){const m={},byCli={},pg={};
+  REM.filter(r=>r.estado!=='anulado'&&r.condicion==='cuenta_corriente').slice().sort((a,b)=>(a.ts||0)-(b.ts||0)).forEach(r=>{const c=r.cliente&&r.cliente.id;(byCli[c]=byCli[c]||[]).push(r)});
+  PAG.slice().sort((a,b)=>(a.ts||0)-(b.ts||0)).forEach(p=>{(pg[p.cid]=pg[p.cid]||[]).push(p)});
   for(const cid in byCli){const pays=pg[cid]||[];const tot=pays.reduce((a,p)=>a+(+p.monto||0),0);let acumR=0,disp=tot;
     byCli[cid].forEach(r=>{const t=+r.total||0;acumR+=t;const ap=Math.min(t,Math.max(0,disp));disp-=ap;const debe=Math.round((t-ap)*100)/100;let cTs=null;
       if(debe<=0.009){let acP=0;for(const p of pays){acP+=(+p.monto||0);if(acP>=acumR-0.009){cTs=p.ts;break}}}
@@ -447,32 +458,51 @@ async function saveRemito(){
 function filtRemitos(per,est,q){const[a,b]=range(per,UI.rD1,UI.rD2);q=(q||'').trim().toLowerCase();
   return S.remitos.filter(r=>r.ts>=a&&r.ts<b&&(!est||(est==='cc_debe'?(r.condicion==='cuenta_corriente'&&r.estado!=='anulado'&&ccOf(r)&&ccOf(r).debe>0):est==='sis'?(!!r.sistema&&r.estado!=='anulado'):est==='nosis'?(!r.sistema&&r.estado!=='anulado'):r.estado===est))&&(!q||String(r.cliente&&r.cliente.nombre).toLowerCase().includes(q)||String(r.vendedor||'').toLowerCase().includes(q)||String(r.numero).includes(q.replace(/^0+/,''))))}
 function badge(e){return '<span class="badge '+(e==='entregado'?'b-ent':e==='anulado'?'b-anu':'b-pend')+'">'+EST[e]+'</span>'}
-function renderRemitos(){const L=filtRemitos(UI.rPer,$('#rEst').value,$('#rBus').value);const box=$('#rList');
-  if(!L.length){box.innerHTML='<div class="empty">No hay remitos en este período.</div>';return}
+function renderRemitos(){const est=$('#rEst').value;const L=est==='dev'?[]:filtRemitos(UI.rPer,est,$('#rBus').value);const box=$('#rList');
+  const D=(!est||est==='dev')?filtDevs(UI.rPer,$('#rBus').value):[];
+  if(!L.length&&!D.length){box.innerHTML='<div class="empty">No hay remitos en este período.</div>';return}
   const tot=L.filter(r=>r.estado!=='anulado').reduce((a,r)=>a+(+r.total||0),0);
-  box.innerHTML='<div class="muted" style="margin:0 4px 8px">'+L.length+' remitos · '+money(tot)+' (sin anulados)</div>'+L.map(r=>'<button class="item'+(r.estado==='anulado'?' anu':'')+'" data-act="open-r" data-id="'+esc(r.id)+'"><span class="l"><b>N° '+pad(r.numero)+' · '+esc(r.cliente&&r.cliente.nombre)+'</b><span class="muted">'+(r.vendedor?'Vendedor: '+esc(r.vendedor)+' · ':'')+fdt(r.ts)+' · '+condTxt(r)+' · '+TIPO[r.cliente&&r.cliente.tipo]+(r.creadoPor?' · '+esc(short(r.creadoPor)):'')+'</span><br>'+badge(r.estado)+ccBadge(r)+sisBadge(r)+'</span><span class="r"><b>'+money(r.total)+'</b></span></button>').join('')}
+  const items=L.map(r=>({ts:r.ts,h:remItem(r)})).concat(D.map(d=>({ts:d.ts,h:devItem(d)}))).sort((a,b)=>b.ts-a.ts).map(x=>x.h).join('');
+  box.innerHTML='<div class="muted" style="margin:0 4px 8px">'+L.length+' remitos · '+money(tot)+' (sin anulados)'+(D.length?' · '+D.length+(D.length===1?' devolución':' devoluciones'):'')+'</div>'+items}
+function remItem(r){return '<button class="item'+(r.estado==='anulado'?' anu':'')+'" data-act="open-r" data-id="'+esc(r.id)+'"><span class="l"><b>N° '+pad(r.numero)+' · '+esc(r.cliente&&r.cliente.nombre)+'</b><span class="muted">'+(r.vendedor?'Vendedor: '+esc(r.vendedor)+' · ':'')+fdt(r.ts)+' · '+condTxt(r)+' · '+TIPO[r.cliente&&r.cliente.tipo]+(r.creadoPor?' · '+esc(short(r.creadoPor)):'')+'</span><br>'+badge(r.estado)+ccBadge(r)+sisBadge(r)+'</span><span class="r"><b>'+money(r.total)+'</b></span></button>'}
 
 function openModal(html){$('#modalBox').innerHTML=html;$('#modal').classList.add('on')}
 function closeModal(){$('#modal').classList.remove('on');$('#modalBox').innerHTML=''}
 
-let curR=null;
+let curR=null,curDev=null;
 function sisBadge(r){return r.sistema&&r.estado!=='anulado'?' <span class="badge b-sis">Pasado a sistema</span>':''}
 function audit(r){const a=(r.vendedor?['Vendedor: <b>'+esc(r.vendedor)+'</b>']:[]).concat(['Cargado'+(r.creadoPor?' por <b>'+esc(short(r.creadoPor))+'</b>':'')+' el '+fdt(r.ts)]);
   if(r.estado==='entregado'&&r.entregadoTs)a.push('Entregado'+(r.entregadoPor?' por <b>'+esc(short(r.entregadoPor))+'</b>':'')+' el '+fdt(r.entregadoTs));
   if(r.sistema&&r.sistemaTs)a.push('Pasado a sistema'+(r.sistemaPor?' por <b>'+esc(short(r.sistemaPor))+'</b>':'')+' el '+fdt(r.sistemaTs));
+  (r.ajustes||[]).forEach(j=>a.push((j.tipo==='cantidad'?'Cantidades corregidas el ':'Precio actualizado el ')+fdt(j.ts)+(j.por?' por <b>'+esc(short(j.por))+'</b>':'')+': total '+money(j.antes)+' → <b>'+money(j.despues)+'</b>'));
+  devsDe(r).forEach(d=>a.push('Devolución <b>D-'+pad(d.numero)+'</b> el '+fdt(d.ts)+': '+money(d.total)+((+d.aDevolver||0)>0?' (devuelto en dinero '+money(d.aDevolver)+')':'')));
   if(r.estado==='anulado'&&r.anuladoTs)a.push('Anulado'+(r.anuladoPor?' por <b>'+esc(short(r.anuladoPor))+'</b>':'')+' el '+fdt(r.anuladoTs));
   const c=r.condicion==='cuenta_corriente'&&r.estado!=='anulado'?ccOf(r):null;
-  if(c)a.push(c.debe?('Cuenta corriente: <b style="color:var(--red)">debe '+money(c.debe)+'</b>'+(c.pagado?' (pagó '+money(c.pagado)+')':'')):('Cuenta corriente: <b style="color:var(--green)">pagada</b>'+(c.canceladoTs?' el '+fdate(c.canceladoTs):'')));
+  if(c)a.push(c.debe?('Cuenta corriente: <b style="color:var(--red)">debe '+money(c.debe)+'</b>'+(c.pagado?' (cubierto con pagos o devoluciones: '+money(c.pagado)+')':'')):('Cuenta corriente: <b style="color:var(--green)">pagada</b>'+(c.canceladoTs?' el '+fdate(c.canceladoTs):'')));
   return a.join('<br>')}
-function openRemito(r){curR=r;const cv=drawRemito(r);const url=cv.toDataURL('image/png');
+function openRemito(r){curR=r;curDev=null;const cv=drawRemito(r);const url=cv.toDataURL('image/png');
   const dl='<button class="btn ok" data-act="share">Compartir (WhatsApp)</button><button class="btn" data-act="dl-png">Descargar imagen</button><button class="btn sec" data-act="dl-pdf">PDF para imprimir</button>';
   const cc=r.condicion==='cuenta_corriente'&&r.estado!=='anulado'?ccOf(r):null;
-  const acts=(cc&&cc.debe?'<button class="btn ok" data-act="cobro-r" data-id="'+esc(r.cliente.id)+'" data-m="'+cc.debe+'">Registrar cobro</button>':'')+(r.estado==='anulado'?'':(r.estado==='pendiente'?'<button class="btn ok" data-act="r-ent">Marcar entregado</button>':'<button class="btn sec" data-act="r-pend">Volver a "para entregar"</button>')+(r.sistema?'<button class="btn sec" data-act="r-sis-no">Quitar "pasado a sistema"</button>':'<button class="btn sis" data-act="r-sis">Pasado a sistema</button>')+'<button class="btn warn" data-act="r-anu">Anular</button>');
+  const puedeCant=r.condicion==='cuenta_corriente'&&r.estado!=='anulado'&&!r.cantEditada;
+  const puedeDev=r.estado!=='anulado'&&(r.items||[]).some((it,i)=>devMax(r,i)>0);
+  const acts=(puedeDev?'<button class="btn sec" data-act="r-dev">Registrar devolución</button>':'')+(puedeCant?'<button class="btn sec" data-act="r-cant">Corregir cantidades</button>':'')+(cc&&cc.debe?'<button class="btn ok" data-act="cobro-r" data-id="'+esc(r.cliente.id)+'" data-m="'+cc.debe+'">Registrar cobro</button>':'')+(r.estado==='anulado'?'':(r.estado==='pendiente'?'<button class="btn ok" data-act="r-ent">Marcar entregado</button>':'<button class="btn sec" data-act="r-pend">Volver a "para entregar"</button>')+(r.sistema?'<button class="btn sec" data-act="r-sis-no">Quitar "pasado a sistema"</button>':'<button class="btn sis" data-act="r-sis">Pasado a sistema</button>')+'<button class="btn warn" data-act="r-anu">Anular</button>');
   openModal('<div class="row" style="justify-content:space-between"><h3 style="margin:0">Remito N° '+pad(r.numero)+' '+badge(r.estado)+ccBadge(r)+sisBadge(r)+'</h3><button class="btn sec small" data-act="close">Cerrar</button></div>'+
     '<div class="muted" style="margin-top:6px">'+audit(r)+'</div><img class="remito" alt="Remito N° '+pad(r.numero)+'" src="'+url+'">'+
     (downloads?'':'<div class="note">Para guardar o compartir el remito, mantené apretada la imagen.</div>')+
     '<div class="row" style="margin-top:10px">'+dl+'</div><div class="row" style="margin-top:10px" id="rActs">'+acts+'</div>')}
 
+/* corregir cantidades: solo notas en cuenta corriente, una sola vez por nota, sin agregar ni quitar renglones */
+function cantForm(){const r=S.remitos.find(x=>x.id===(curR&&curR.id))||curR;if(!r||r.cantEditada)return;curR=r;
+  openModal('<h3>Corregir cantidades · Nota N° '+pad(r.numero)+'</h3><div class="note">Se puede corregir <b>una sola vez</b>. Si después hay otro error, hay que anular la nota y hacer una nueva.</div>'+
+  (r.items||[]).map((it,i)=>'<div class="line"><div><div class="nm">'+esc(it.nombre)+'</div><div class="muted">'+money(it.precio)+' c/u</div></div><div class="qty"><input type="number" min="1" step="1" value="'+it.cant+'" data-ci="'+i+'" aria-label="Cantidad de '+esc(it.nombre)+'"></div></div>').join('')+
+  '<p>Total nuevo: <b id="cantTot">'+money(r.total)+'</b></p><div class="row"><button class="btn ok" data-act="cant-save">Guardar corrección</button><button class="btn sec" data-act="close">Cancelar</button></div>')}
+function cantItems(){const r=curR;return (r.items||[]).map((it,i)=>{const inp=document.querySelector('[data-ci="'+i+'"]');const c=Math.round(numIn(inp?inp.value:it.cant));return Object.assign({},it,{cant:c,subtotal:Math.round(c*(+it.precio||0)*100)/100})})}
+async function cantSave(){const r=curR;if(!r||r.cantEditada)return;const items=cantItems();
+  if(items.some(it=>!(it.cant>=1))){toast('Cada renglón tiene que tener al menos 1 unidad');return}
+  if(items.every((it,i)=>it.cant===+r.items[i].cant)){toast('No cambiaste ninguna cantidad');return}
+  const total=Math.round(items.reduce((a,i)=>a+i.subtotal,0)*100)/100;
+  const ajustes=(r.ajustes||[]).concat([{tipo:'cantidad',ts:Date.now(),por:who(),antes:+r.total||0,despues:total}]);
+  try{await db.doc('remitos/'+r.id).update({items,total,ajustes,cantEditada:true});toast('Cantidades corregidas. Total nuevo: '+money(total),4000);closeModal()}catch(e){toast(errMsg(e),4000)}}
 async function setSistema(v){if(!curR)return;
   try{await db.doc('remitos/'+curR.id).update({sistema:v,sistemaTs:v?Date.now():null,sistemaPor:v?who():null});toast(v?'Marcado como pasado a sistema':'Se quitó "pasado a sistema"');closeModal()}catch(e){toast(errMsg(e),4000)}}
 async function setEstado(estado){if(!curR)return;const r=S.remitos.find(x=>x.id===curR.id)||curR;
@@ -483,7 +513,7 @@ async function setEstado(estado){if(!curR)return;const r=S.remitos.find(x=>x.id=
 function wrap(ctx,t,w){const words=String(t).split(/\s+/);const out=[];let cur='';
   for(const wd of words){const tst=cur?cur+' '+wd:wd;if(ctx.measureText(tst).width>w&&cur){out.push(cur);cur=wd}else cur=tst}
   if(cur)out.push(cur);return out.length?out:['']}
-function drawRemito(r){
+function drawRemito(r,o){o=o||{};
   const W=1080,P=56,n=neg();const F='Arial, Helvetica, sans-serif';const HC=BIZ[BZ].nota||BIZ[BZ].color;
   let c=document.createElement('canvas'),x=c.getContext('2d');
   x.font='28px '+F;const colArt=470;
@@ -499,8 +529,8 @@ function drawRemito(r){
   x.fillStyle='#3FC1E0';x.fillRect(0,220,W,8);
   x.fillStyle='#fff';x.textAlign='left';let nfs=52;x.font='bold '+nfs+'px '+F;while(x.measureText(n.nombre).width>W-2*P-360&&nfs>30){nfs-=2;x.font='bold '+nfs+'px '+F}x.fillText(n.nombre,P,92);
   x.font='26px '+F;x.fillStyle='#D6E6F5';x.fillText(n.direccion,P,140);x.fillText('Tel. / WhatsApp: '+n.telefono,P,178);
-  x.textAlign='right';x.fillStyle='#FFD23F';x.font='bold 36px '+F;x.fillText('NOTA DE ENTREGA',W-P,90);
-  x.fillStyle='#fff';x.font='bold 32px '+F;x.fillText('N° '+pad(r.numero),W-P,140);
+  x.textAlign='right';x.fillStyle='#FFD23F';x.font='bold '+(o.titulo?32:36)+'px '+F;x.fillText(o.titulo||'NOTA DE ENTREGA',W-P,90);
+  x.fillStyle='#fff';x.font='bold 32px '+F;x.fillText('N° '+(o.num||pad(r.numero)),W-P,140);
   x.font='26px '+F;x.fillText(fdt(r.ts),W-P,178);
   // cliente
   let y=290;x.textAlign='left';x.fillStyle='#14263A';
@@ -509,7 +539,7 @@ function drawRemito(r){
   if(r.cliente.direccion){y+=40;x.fillText('Dirección: '+r.cliente.direccion,P,y)}
   if(r.cliente.telefono){y+=40;x.fillText('Teléfono: '+r.cliente.telefono,P,y)}
   y+=48;x.fillStyle='#14263A';x.font='26px '+F;
-  x.fillText('Tipo: '+TIPO[r.cliente.tipo],P,y);x.fillText('Pago: '+condTxt(r).replace(' · ',' – '),P+330,y);
+  x.fillText('Tipo: '+TIPO[r.cliente.tipo],P,y);x.fillText(o.pago||('Pago: '+condTxt(r).replace(' · ',' – ')),P+330,y);
   // tabla
   y+=36;x.fillStyle='#E3F2FB';x.fillRect(P,y,W-2*P,56);
   x.fillStyle=HC;x.font='bold 24px '+F;const cy=y+37;
@@ -534,16 +564,18 @@ function drawRemito(r){
   x.textAlign='center';x.fillStyle='#7A8C9E';x.font='20px '+F;x.fillText('Documento no válido como factura',W/2,H-30);
   return c}
 
-async function dlPng(){const r=curR;const cv=drawRemito(S.remitos.find(x=>x.id===r.id)||r);
+function curCanvas(){if(curDev)return drawDev(curDev);const r=curR;return drawRemito(S.remitos.find(x=>x.id===r.id)||r)}
+function curName(){return curDev?'devolucion-D-'+pad(curDev.numero):'remito-'+pad(curR.numero)}
+async function dlPng(){const cv=curCanvas();
   const blob=await new Promise(res=>cv.toBlob(res,'image/png'));
-  saveFile('remito-'+pad(r.numero)+'.png',blob)}
-async function sharePng(){const r=curR;const cv=drawRemito(S.remitos.find(x=>x.id===r.id)||r);
-  const blob=await new Promise(res=>cv.toBlob(res,'image/png'));const f=new File([blob],'remito-'+pad(r.numero)+'.png',{type:'image/png'});
-  if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:'Remito N° '+pad(r.numero)})}catch(e){}}
+  saveFile(curName()+'.png',blob)}
+async function sharePng(){const cv=curCanvas();
+  const blob=await new Promise(res=>cv.toBlob(res,'image/png'));const f=new File([blob],curName()+'.png',{type:'image/png'});
+  if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:curName()})}catch(e){}}
   else{saveFile(f.name,blob);toast('Tu navegador no permite compartir directo: se descargó la imagen',4000)}}
 function loadJsPDF(){return new Promise((res,rej)=>{if(window.jspdf)return res();const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';s.onload=()=>res();s.onerror=rej;document.head.appendChild(s)})}
-async function dlPdf(){const r=curR;try{await loadJsPDF()}catch(e){toast('No se pudo preparar el PDF');return}
-  const cv=drawRemito(S.remitos.find(x=>x.id===r.id)||r);const pdf=new window.jspdf.jsPDF({unit:'mm',format:'a4'});
+async function dlPdf(){try{await loadJsPDF()}catch(e){toast('No se pudo preparar el PDF');return}
+  const cv=curCanvas();const pdf=new window.jspdf.jsPDF({unit:'mm',format:'a4'});
   let w=190,h=w*cv.height/cv.width;if(h>277){h=277;w=h*cv.width/cv.height}
   pdf.addImage(cv.toDataURL('image/jpeg',0.92),'JPEG',(210-w)/2,10,w,h);
   saveFile('remito-'+pad(r.numero)+'.pdf',pdf.output('blob'))}
@@ -566,7 +598,11 @@ function artForm(a){const n=!a;a=a||{};
   '<div class="row"><button class="btn" data-act="art-save" data-id="'+esc(a.id||'')+'">Guardar</button><button class="btn sec" data-act="close">Cancelar</button>'+(n?'':'<button class="btn warn" data-act="art-off" data-id="'+esc(a.id)+'">Dar de baja</button>')+'</div>')}
 async function artSave(id){const nombre=$('#aNom').value.trim();if(!nombre){toast('Poné el nombre del artículo');return}
   const data={nombre,marca:$('#aMar').value.trim(),precioPublico:numIn($('#aPP').value),precioMayorista:numIn($('#aPM').value),stockMinimo:numIn($('#aMin').value),activo:true,modificadoPor:who(),modificadoTs:Date.now()};
-  try{if(id){await db.doc('articulos/'+id).update(data)}else{const ref=db.collection('articulos').doc();await ref.set(data);const st=numIn($('#aSt').value);if(st)await db.collection('ingresos').doc().set({aid:ref.id,cant:st,motivo:'Stock inicial',ts:Date.now(),usuario:who()})}
+  const prev=id?S.articulos[id]:null;
+  try{if(id){await db.doc('articulos/'+id).update(data);
+      if(prev&&(+prev.precioPublico!==data.precioPublico||+prev.precioMayorista!==data.precioMayorista)){
+        const n=await repriceNotes({[id]:{op:+prev.precioPublico||0,om:+prev.precioMayorista||0,np:data.precioPublico,nm:data.precioMayorista}});
+        if(n){closeModal();toast('Artículo guardado. Se actualizó el precio en '+n+(n===1?' nota':' notas')+' en cuenta corriente',5000);return}}}else{const ref=db.collection('articulos').doc();await ref.set(data);const st=numIn($('#aSt').value);if(st)await db.collection('ingresos').doc().set({aid:ref.id,cant:st,motivo:'Stock inicial',ts:Date.now(),usuario:who()})}
     closeModal();toast('Artículo guardado')}catch(e){toast(errMsg(e),4000)}}
 function ingForm(id){const a=S.articulos[id];openModal('<h3>Ingreso o ajuste de stock</h3><p class="muted">'+esc(a.nombre)+' · Stock actual: <b>'+stockOf(id)+'</b></p>'+
   '<label>Cantidad (en negativo para descontar, por ejemplo rotura)<input id="iCant" type="number" step="1"></label><label>Motivo<input id="iMot" value="Compra a proveedor"></label>'+
@@ -623,16 +659,90 @@ async function impRun(){const p=IMP;if(!p)return;const b=$('#impOk');b.disabled=
       await ref.set(Object.assign({},x.d,{stockMinimo:0,activo:true,modificadoPor:who(),modificadoTs:Date.now()}));
       if(x.st)await db.collection('ingresos').doc().set({aid:ref.id,cant:x.st,motivo:'Stock inicial (importación)',ts:Date.now(),usuario:who()});
       ok++;b.textContent='Importando… '+ok+' de '+tot}
-    for(const x of p.cambios){await db.doc('articulos/'+x.a.id).update(Object.assign({},x.d,{activo:true,modificadoPor:who(),modificadoTs:Date.now()}));ok++;b.textContent='Importando… '+ok+' de '+tot}
-    closeModal();toast('Lista importada: '+p.nuevos.length+' nuevos y '+p.cambios.length+' actualizados',4500)}
+    const chg={};
+    for(const x of p.cambios){await db.doc('articulos/'+x.a.id).update(Object.assign({},x.d,{activo:true,modificadoPor:who(),modificadoTs:Date.now()}));ok++;b.textContent='Importando… '+ok+' de '+tot;
+      if(+x.a.precioPublico!==x.d.precioPublico||+x.a.precioMayorista!==x.d.precioMayorista)chg[x.a.id]={op:+x.a.precioPublico||0,om:+x.a.precioMayorista||0,np:x.d.precioPublico,nm:x.d.precioMayorista}}
+    const nn=Object.keys(chg).length?await repriceNotes(chg):0;
+    closeModal();toast('Lista importada: '+p.nuevos.length+' nuevos y '+p.cambios.length+' actualizados'+(nn?'. Se actualizó el precio en '+nn+(nn===1?' nota':' notas')+' en cuenta corriente':''),5500)}
   catch(e){closeModal();toast(errMsg(e)+' Se importaron '+ok+' de '+tot+'. Volvé a importar el archivo para completar.',6000)}
   IMP=null}
 
+/* ---------- ACTUALIZAR PRECIOS EN CUENTA CORRIENTE ----------
+   Notas en cuenta corriente que todavía deben (total o parcial): cada renglón que tenía el precio de lista anterior
+   pasa al precio nuevo según el tipo de cliente. Los renglones con un precio cargado a mano no se tocan.
+   Los cobros no se tocan: el saldo queda = total nuevo − lo ya pagado. */
+async function repriceNotes(changes){const bizes=BZ==='gas'?['gas']:['dist','vend'];let n=0;
+  for(const bz of bizes){const G=S.glob[bz];const cc=ccCalc(G.r,pagosCon(bz));
+    for(const r of G.r){if(r.estado==='anulado'||r.condicion!=='cuenta_corriente')continue;const c=cc[r.id];if(!c||!(c.debe>0))continue;
+      const may=(r.cliente&&r.cliente.tipo)==='mayorista';let changed=false;
+      const items=(r.items||[]).map(it=>{const ch=changes[it.aid];if(!ch)return it;const oldP=may?ch.om:ch.op,newP=may?ch.nm:ch.np;
+        if(Math.abs(newP-oldP)<0.009||Math.abs((+it.precio||0)-oldP)>0.009)return it;changed=true;
+        return Object.assign({},it,{precio:newP,subtotal:Math.round(newP*(+it.cant||0)*100)/100})});
+      if(!changed)continue;const total=Math.round(items.reduce((a,i)=>a+(+i.subtotal||0),0)*100)/100;
+      const ajustes=(r.ajustes||[]).concat([{ts:Date.now(),por:who(),antes:+r.total||0,despues:total}]);
+      try{await FB.updateDoc(FB.doc(FB.fs,BIZ[bz].pfx+'remitos/'+r.id),{items,total,ajustes});n++}catch(e){toast(errMsg(e),4000)}}}
+  return n}
+
+/* ---------- DEVOLUCIONES ----------
+   Lo devuelto se descuenta primero de lo que todavía se debe de esa nota (aCuenta).
+   Si la nota ya estaba pagada, el resto se registra como dinero devuelto al cliente (aDevolver): no quedan saldos a favor. */
+const devsDe=r=>S.glob[BZ].d.filter(d=>d.remitoId===r.id&&d.estado!=='anulada').sort((a,b)=>a.ts-b.ts);
+function devMax(r,i){const it=(r.items||[])[i];if(!it)return 0;let ya=0;devsDe(r).forEach(d=>(d.items||[]).forEach(x=>{if(x.idx===i)ya+=+x.cant||0}));return Math.max(0,(+it.cant||0)-ya)}
+function filtDevs(per,q){const[a,b]=range(per,UI.rD1,UI.rD2);q=(q||'').trim().toLowerCase();
+  return S.glob[BZ].d.filter(d=>d.ts>=a&&d.ts<b&&(!q||String(d.cliente&&d.cliente.nombre).toLowerCase().includes(q)||String(d.vendedor||'').toLowerCase().includes(q)||String(d.numero).includes(q.replace(/^d-?0*/,''))))}
+function devItem(d){const an=d.estado==='anulada';
+  return '<button class="item'+(an?' anu':'')+'" data-act="open-d" data-id="'+esc(d.id)+'"><span class="l"><b>Devolución D-'+pad(d.numero)+' · '+esc(d.cliente&&d.cliente.nombre)+'</b><span class="muted">'+fdt(d.ts)+' · de la nota N° '+pad(d.remitoNumero)+' · '+(d.aStock?'volvió al stock':'no vuelve al stock')+'</span><br>'+
+    (an?'<span class="badge b-anu">Anulada</span>':'<span class="badge b-dev">Devolución</span>')+((+d.aDevolver||0)>0&&!an?' <span class="badge b-pend">Dinero devuelto '+money(d.aDevolver)+'</span>':'')+'</span><span class="r"><b>− '+money(d.total)+'</b></span></button>'}
+function devForm(){const r=S.remitos.find(x=>x.id===(curR&&curR.id))||curR;if(!r)return;curR=r;
+  openModal('<h3>Registrar devolución · Nota N° '+pad(r.numero)+'</h3><p class="muted">'+esc(r.cliente.nombre)+'. Poné cuántas unidades devuelve de cada artículo.</p>'+
+    (r.items||[]).map((it,i)=>{const mx=devMax(r,i);return '<div class="line"><div><div class="nm">'+esc(it.nombre)+'</div><div class="muted">Llevó '+it.cant+(mx<+it.cant?' · ya devolvió '+((+it.cant)-mx):'')+' · '+money(it.precio)+' c/u</div></div><div class="qty"><input type="number" min="0" max="'+mx+'" step="1" value="0" data-di="'+i+'"'+(mx?'':' disabled')+' aria-label="Unidades que devuelve de '+esc(it.nombre)+'"></div></div>'}).join('')+
+    '<label class="chk"><input type="checkbox" id="devStock" checked> La mercadería vuelve al stock</label>'+
+    '<label>Motivo (opcional)<input id="devObs" placeholder="Ej.: vino de más, envase dañado"></label>'+
+    '<p>Total devolución: <b id="devTot">$ 0</b></p><div class="row"><button class="btn ok" data-act="dev-save">Guardar devolución</button><button class="btn sec" data-act="close">Cancelar</button></div>')}
+function devItems(){const r=curR;const out=[];(r.items||[]).forEach((it,i)=>{const inp=document.querySelector('[data-di="'+i+'"]');const c=Math.round(numIn(inp?inp.value:0));if(c>0)out.push({idx:i,aid:it.aid,nombre:it.nombre,marca:it.marca||'',cant:c,precio:+it.precio||0,subtotal:Math.round(c*(+it.precio||0)*100)/100})});return out}
+async function devSave(){const r=curR;if(!r)return;const items=devItems();
+  if(!items.length){toast('Poné al menos una unidad para devolver');return}
+  for(const x of items){if(x.cant>devMax(r,x.idx)){toast('De '+x.nombre+' puede devolver como máximo '+devMax(r,x.idx));return}}
+  const btn=document.querySelector('[data-act="dev-save"]');if(btn){btn.disabled=true;btn.textContent='Guardando…'}
+  const total=Math.round(items.reduce((a,x)=>a+x.subtotal,0)*100)/100;
+  const c=r.condicion==='cuenta_corriente'?ccOf(r):null;const debe=c?(+c.debe||0):0;
+  const aCuenta=Math.round(Math.min(total,debe)*100)/100,aDevolver=Math.round((total-aCuenta)*100)/100;
+  try{const ref=FB.doc(FB.fs,px('config/numeradorDev'));const max=S.glob[BZ].d.reduce((m,x)=>Math.max(m,+x.numero||0),0);
+    const numero=await FB.runTransaction(FB.fs,async t=>{const d=await t.get(ref);const n=Math.max((d.exists()&&+d.data().ultimo)||0,max)+1;t.set(ref,{ultimo:n});return n});
+    const d={numero,ts:Date.now(),remitoId:r.id,remitoNumero:r.numero,cliente:r.cliente,vendedor:r.vendedor||null,items,total,aCuenta,aDevolver,aStock:$('#devStock').checked,obs:$('#devObs').value.trim(),estado:'activa',creadoPor:who()};
+    const dref=db.collection('devoluciones').doc();await dref.set(d);
+    toast('Devolución D-'+pad(numero)+' guardada'+(aCuenta?': se descontaron '+money(aCuenta)+' de la cuenta':'')+(aDevolver?(aCuenta?' y ':': ')+'devolver '+money(aDevolver)+' al cliente':''),6000);
+    openDev(Object.assign({id:dref.id},d))}
+  catch(e){toast(errMsg(e),4000);if(btn){btn.disabled=false;btn.textContent='Guardar devolución'}}}
+function devToR(d){return{numero:d.numero,ts:d.ts,cliente:d.cliente,items:d.items,total:d.total,estado:d.estado==='anulada'?'anulado':'activa',
+  obs:'Devolución de la nota N° '+pad(d.remitoNumero)+(d.obs?' – '+d.obs:'')+(d.aStock?'':' · La mercadería no vuelve al stock')}}
+function drawDev(d){const dv=+d.aDevolver||0,ac=+d.aCuenta||0;
+  return drawRemito(devToR(d),{titulo:'NOTA DE DEVOLUCIÓN',num:'D-'+pad(d.numero),pago:ac&&dv?'Cuenta: −'+money(ac)+' · Devuelto: '+money(dv):ac?'Se descuenta de su cuenta':'Dinero devuelto al cliente'})}
+function openDev(d){curDev=d;curR=null;const url=drawDev(d).toDataURL('image/png');const an=d.estado==='anulada';
+  const res=an?'':((+d.aCuenta||0)>0?'Se descontó de la cuenta corriente: <b>'+money(d.aCuenta)+'</b><br>':'')+((+d.aDevolver||0)>0?'Dinero devuelto al cliente: <b>'+money(d.aDevolver)+'</b><br>':'');
+  openModal('<div class="row" style="justify-content:space-between"><h3 style="margin:0">Devolución D-'+pad(d.numero)+' '+(an?'<span class="badge b-anu">Anulada</span>':'<span class="badge b-dev">Devolución</span>')+'</h3><button class="btn sec small" data-act="close">Cerrar</button></div>'+
+    '<div class="muted" style="margin-top:6px">De la nota N° '+pad(d.remitoNumero)+' · '+esc(d.cliente.nombre)+'<br>'+res+'Cargada'+(d.creadoPor?' por <b>'+esc(short(d.creadoPor))+'</b>':'')+' el '+fdt(d.ts)+(an&&d.anuladoTs?'<br>Anulada'+(d.anuladoPor?' por <b>'+esc(short(d.anuladoPor))+'</b>':'')+' el '+fdt(d.anuladoTs):'')+'</div>'+
+    '<img class="remito" alt="Devolución D-'+pad(d.numero)+'" src="'+url+'">'+
+    '<div class="row" style="margin-top:10px"><button class="btn ok" data-act="share">Compartir (WhatsApp)</button><button class="btn" data-act="dl-png">Descargar imagen</button><button class="btn sec" data-act="dl-pdf">PDF para imprimir</button></div>'+
+    '<div class="row" style="margin-top:10px" id="rActs">'+(an?'':'<button class="btn warn" data-act="d-anu">Anular devolución</button>')+'</div>')}
+async function devAnular(){const d=curDev;if(!d)return;
+  try{await db.doc('devoluciones/'+d.id).update({estado:'anulada',anuladoTs:Date.now(),anuladoPor:who()});toast('Devolución anulada');closeModal()}catch(e){toast(errMsg(e),4000)}}
+
 /* ---------- RESUMEN ---------- */
+function saldosGlob(){const m={},K=Object.keys(BIZ);const nuevo=(id,nom)=>{const x={id,nombre:nom||''};K.forEach(k=>x[k]=0);return x};
+  for(const bz of K){const G=S.glob[bz];
+    G.r.forEach(r=>{if(r.estado==='anulado'||r.condicion!=='cuenta_corriente')return;const id=r.cliente.id;const x=m[id]=m[id]||nuevo(id,r.cliente.nombre);x[bz]+=+r.total||0;x.nombre=r.cliente.nombre});
+    pagosCon(bz).forEach(p=>{const x=m[p.cid]=m[p.cid]||nuevo(p.cid,p.nombre);x[bz]-=+p.monto||0})}
+  return Object.values(m).map(x=>{let t=0;K.forEach(k=>{x[k]=Math.round(x[k]*100)/100;t+=x[k]});x.total=Math.round(t*100)/100;if(S.clientes[x.id]&&S.clientes[x.id].nombre)x.nombre=S.clientes[x.id].nombre;return x})
+    .filter(x=>K.some(k=>Math.abs(x[k])>0.009)).sort((a,b)=>b.total-a.total)}
 function saldos(){const m={};
   S.remitos.forEach(r=>{if(r.estado==='anulado'||r.condicion!=='cuenta_corriente')return;const id=r.cliente.id;m[id]=m[id]||{id,nombre:r.cliente.nombre,deuda:0,pagado:0};m[id].deuda+=+r.total||0;m[id].nombre=r.cliente.nombre});
-  S.pagos.forEach(p=>{m[p.cid]=m[p.cid]||{id:p.cid,nombre:p.nombre,deuda:0,pagado:0};m[p.cid].pagado+=+p.monto||0});
+  S.pagos.concat(devP(S.glob[BZ].d)).forEach(p=>{m[p.cid]=m[p.cid]||{id:p.cid,nombre:p.nombre,deuda:0,pagado:0};m[p.cid].pagado+=+p.monto||0});
   return Object.values(m).map(x=>Object.assign(x,{saldo:Math.round((x.deuda-x.pagado)*100)/100})).filter(x=>Math.abs(x.saldo)>0.009).sort((a,b)=>b.saldo-a.saldo)}
+function ccTabla(){const L=saldosGlob();if(!L.length)return '<div class="muted">Nadie debe nada.</div>';
+  const cols=[['dist','Distrib.'],['gas','Gas'],['vend','Vend.']].filter(([k])=>k==='dist'||k==='gas'||L.some(x=>Math.abs(x[k])>0.009));
+  return '<p class="muted" style="margin:0 0 8px">Lo que debe cada cliente sumando todas las solapas. El cobro se registra en la solapa en la que estás.</p><div style="overflow-x:auto"><table><thead><tr><th>Cliente</th>'+cols.map(c=>'<th class="n">'+c[1]+'</th>').join('')+'<th class="n">Total</th><th></th></tr></thead><tbody>'+
+    L.map(x=>'<tr><td>'+esc(x.nombre)+'</td>'+cols.map(([k])=>'<td class="n"'+(k===BZ?' style="font-weight:700"':'')+'>'+(Math.abs(x[k])>0.009?money(x[k]):'–')+'</td>').join('')+'<td class="n"><b>'+money(x.total)+'</b></td><td class="n">'+(x[BZ]>0.009?'<button class="btn small" data-act="cobro" data-id="'+esc(x.id)+'">Cobrar</button>':'')+'</td></tr>').join('')+'</tbody></table></div>'}
 function renderResumen(){const[a,b]=range(UI.qPer,UI.qD1,UI.qD2);const R=S.remitos.filter(r=>r.ts>=a&&r.ts<b&&r.estado!=='anulado');
   const P=S.pagos.filter(p=>p.ts>=a&&p.ts<b);
   const tot=R.reduce((s,r)=>s+(+r.total||0),0);const by=k=>R.filter(r=>r.condicion===k).reduce((s,r)=>s+(+r.total||0),0);
@@ -642,10 +752,11 @@ function renderResumen(){const[a,b]=range(UI.qPer,UI.qD1,UI.qD2);const R=S.remit
   const top=Object.values(art).sort((x,y)=>y.t-x.t);
   const may=R.filter(r=>r.cliente.tipo==='mayorista').reduce((s,r)=>s+(+r.total||0),0);
   const sal=saldos();
-  const vs={};if(BZ==='vend')R.forEach(r=>{const k=r.vendedor||'(sin vendedor)';vs[k]=vs[k]||{n:k,c:0,t:0};vs[k].c++;vs[k].t+=+r.total||0});
+  const DV=S.glob[BZ].d.filter(d=>d.ts>=a&&d.ts<b&&d.estado!=='anulada');const devTot=DV.reduce((x,d)=>x+(+d.total||0),0),devCta=DV.reduce((x,d)=>x+(+d.aCuenta||0),0),devPlata=DV.reduce((x,d)=>x+(+d.aDevolver||0),0);
+  const vs={};if(BZ==='vend'){R.forEach(r=>{const k=r.vendedor||'(sin vendedor)';vs[k]=vs[k]||{n:k,c:0,t:0};vs[k].c++;vs[k].t+=+r.total||0});DV.forEach(d=>{const k=d.vendedor||'(sin vendedor)';vs[k]=vs[k]||{n:k,c:0,t:0};vs[k].t-=+d.total||0})}
   const vl=Object.values(vs).sort((x,y)=>y.t-x.t);
   $('#qBody').innerHTML=
-  (BZ==='vend'?'<div class="card"><h3>Ventas por vendedor</h3>'+(vl.length?'<table><thead><tr><th>Vendedor</th><th class="n">Notas</th><th class="n">Vendido</th></tr></thead><tbody>'+vl.map(v=>'<tr><td>'+esc(v.n)+'</td><td class="n">'+v.c+'</td><td class="n"><b>'+money(v.t)+'</b></td></tr>').join('')+'</tbody></table>':'<div class="muted">Sin ventas en este período.</div>')+'</div>':'')+
+  (BZ==='vend'?'<div class="card"><h3>Ventas por vendedor</h3>'+(vl.length?'<table><thead><tr><th>Vendedor</th><th class="n">Notas</th><th class="n">Vendido (neto de devoluciones)</th></tr></thead><tbody>'+vl.map(v=>'<tr><td>'+esc(v.n)+'</td><td class="n">'+v.c+'</td><td class="n"><b>'+money(v.t)+'</b></td></tr>').join('')+'</tbody></table>':'<div class="muted">Sin ventas en este período.</div>')+'</div>':'')+
   '<div class="kpis"><div class="kpi"><span>Total vendido</span><b>'+money(tot)+'</b></div><div class="kpi"><span>Remitos</span><b>'+R.length+'</b></div><div class="kpi"><span>Para entregar (todos)</span><b>'+pend+'</b></div></div>'+
   '<div class="card"><h3>Dinero</h3><table><tbody>'+
   '<tr><td>Ventas en efectivo</td><td class="n">'+money(by('efectivo'))+'</td></tr>'+
@@ -653,10 +764,11 @@ function renderResumen(){const[a,b]=range(UI.qPer,UI.qD1,UI.qD2);const R=S.remit
   '<tr><td>Ventas a cuenta corriente (a cobrar)</td><td class="n">'+money(by('cuenta_corriente'))+'</td></tr>'+
   '<tr><td>Cobros de cuenta corriente en efectivo</td><td class="n">'+money(cobE)+'</td></tr>'+
   '<tr><td>Cobros de cuenta corriente por transferencia</td><td class="n">'+money(cobT)+'</td></tr>'+
-  '<tr><th>Total cobrado en el período</th><th class="n">'+money(by('efectivo')+by('transferencia')+cobE+cobT)+'</th></tr></tbody></table>'+
+  (devTot?'<tr><td>Devoluciones descontadas de cuentas corrientes</td><td class="n">− '+money(devCta)+'</td></tr><tr><td>Dinero devuelto a clientes</td><td class="n">− '+money(devPlata)+'</td></tr>':'')+
+  '<tr><th>Total cobrado en el período</th><th class="n">'+money(by('efectivo')+by('transferencia')+cobE+cobT-devPlata)+'</th></tr></tbody></table>'+(devTot?'<p class="muted" style="margin:8px 0 0">Devoluciones del período: '+money(devTot)+' · Ventas netas: '+money(tot-devTot)+'</p>':'')+
   '<p class="muted" style="margin:8px 0 0">Público: '+money(tot-may)+' · Mayorista: '+money(may)+'</p></div>'+
   '<div class="card"><h3>Artículos vendidos</h3>'+(top.length?'<table><thead><tr><th>Artículo</th><th class="n">Unid.</th><th class="n">Importe</th></tr></thead><tbody>'+top.map(t=>'<tr><td>'+esc(t.n)+'</td><td class="n">'+t.c+'</td><td class="n">'+money(t.t)+'</td></tr>').join('')+'</tbody></table>':'<div class="muted">Sin ventas en este período.</div>')+'</div>'+
-  '<div class="card"><h3>Cuentas corrientes</h3>'+(sal.length?'<table><thead><tr><th>Cliente</th><th class="n">Debe</th><th></th></tr></thead><tbody>'+sal.map(s=>'<tr><td>'+esc(s.nombre)+'</td><td class="n"><b>'+money(s.saldo)+'</b></td><td class="n"><button class="btn small" data-act="cobro" data-id="'+esc(s.id)+'">Cobrar</button></td></tr>').join('')+'</tbody></table>':'<div class="muted">Nadie debe nada.</div>')+'</div>'+
+  '<div class="card"><h3>Cuentas corrientes</h3>'+ccTabla()+'</div>'+
   (downloads?'<button class="btn sec" data-act="csv" style="width:100%">Descargar ventas del período (Excel)</button>':'')}
 function cobroForm(cid,monto){const s=saldos().find(x=>x.id===cid);if(!s)return;const mv=monto>0?Math.min(monto,s.saldo):s.saldo;
   openModal('<h3>Registrar cobro</h3><p class="muted">'+esc(s.nombre)+' debe en total <b>'+money(s.saldo)+'</b></p><label>Monto cobrado<input id="pM" type="number" min="0" step="0.01" value="'+mv+'"></label><p class="muted">El cobro se aplica a sus notas en cuenta corriente, empezando por la más vieja.</p>'+
@@ -695,6 +807,11 @@ document.addEventListener('click',e=>{
   else if(act==='minus'){V.lineas[i].cant=Math.max(0,V.lineas[i].cant-1);renderLineas()}
   else if(act==='save-remito')saveRemito();
   else if(act==='open-r'){const r=S.remitos.find(x=>x.id===id);if(r)openRemito(r)}
+  else if(act==='open-d'){const d=S.glob[BZ].d.find(x=>x.id===id);if(d)openDev(d)}
+  else if(act==='r-dev')devForm();
+  else if(act==='dev-save')devSave();
+  else if(act==='d-anu'){$('#rActs').innerHTML='<div class="note" style="width:100%">¿Anular la devolución D-'+pad(curDev.numero)+'? La mercadería sale otra vez del stock y la cuenta del cliente vuelve a como estaba.</div><button class="btn warn" data-act="d-anu-ok">Sí, anular</button><button class="btn sec" data-act="close">No</button>'}
+  else if(act==='d-anu-ok')devAnular();
   else if(act==='close')closeModal();
   else if(act==='dl-png')dlPng();
   else if(act==='dl-pdf')dlPdf();
@@ -703,6 +820,8 @@ document.addEventListener('click',e=>{
   else if(act==='r-anu'){$('#rActs').innerHTML='<div class="note" style="width:100%">¿Anular el remito N° '+pad(curR.numero)+'? Los artículos vuelven al stock.</div><button class="btn warn" data-act="r-anu-ok">Sí, anular</button><button class="btn sec" data-act="close">No</button>'}
   else if(act==='r-anu-ok')setEstado('anulado');
   else if(act==='r-sis')setSistema(true);
+  else if(act==='r-cant')cantForm();
+  else if(act==='cant-save')cantSave();
   else if(act==='r-sis-no')setSistema(false);
   else if(act==='art-new')artForm(null);
   else if(act==='imp'){$('#impFile').click()}
@@ -722,6 +841,8 @@ document.addEventListener('click',e=>{
   else if(act==='logout'){FB.signOut(FB.auth).then(()=>location.reload())}
 });
 document.addEventListener('input',e=>{const t=e.target;
+  if(t.dataset&&t.dataset.di!=null){const el=document.getElementById('devTot');if(el&&curR)el.textContent=money(devItems().reduce((x,i)=>x+i.subtotal,0));return}
+  if(t.dataset&&t.dataset.ci!=null){const el=document.getElementById('cantTot');if(el&&curR)el.textContent=money(cantItems().reduce((x,i)=>x+i.subtotal,0));return}
   if(t.id==='vBuscar')renderRes();
   else if(t.dataset&&t.dataset.in){const l=V.lineas[+t.dataset.i];if(!l)return;
     if(t.dataset.in==='cant')l.cant=Math.max(0,Math.round(numIn(t.value)));else l.precio=Math.max(0,numIn(t.value));
